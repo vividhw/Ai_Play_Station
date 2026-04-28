@@ -1,0 +1,91 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    @apply bg-werewolf-dark text-werewolf-light;
+    font-family: 'Noto Sans SC', sans-serif;
+  }
+  
+  h1, h2, h3, h4, h5, h6 {
+    font-family: 'Cinzel', serif;
+  }
+}
+
+@layer components {
+  .card {
+    @apply bg-werewolf-card rounded-xl border border-werewolf-blue/30 p-6;
+    @apply shadow-lg backdrop-blur-sm;
+  }
+  
+  .btn-primary {
+    @apply px-6 py-3 bg-werewolf-accent text-white rounded-lg;
+    @apply hover:bg-werewolf-accent/90 transition-all duration-200;
+    @apply font-medium shadow-lg shadow-werewolf-accent/25;
+  }
+  
+  .btn-secondary {
+    @apply px-6 py-3 bg-werewolf-blue text-white rounded-lg;
+    @apply hover:bg-werewolf-blue/80 transition-all duration-200;
+    @apply font-medium;
+  }
+  
+  .input-field {
+    @apply w-full px-4 py-3 bg-werewolf-dark border border-werewolf-blue/50 rounded-lg;
+    @apply text-werewolf-light placeholder-gray-500;
+    @apply focus:outline-none focus:border-werewolf-accent focus:ring-1 focus:ring-werewolf-accent;
+    @apply transition-all duration-200;
+  }
+  
+  .player-avatar {
+    @apply w-16 h-16 rounded-full border-2 flex items-center justify-center text-xl font-bold;
+  }
+  
+  .player-avatar.alive {
+    @apply border-werewolf-gold;
+  }
+  
+  .player-avatar.dead {
+    @apply border-gray-600 opacity-60;
+  }
+  
+  .phase-indicator {
+    @apply inline-flex items-center px-4 py-2 rounded-full text-sm font-medium;
+    @apply bg-werewolf-blue/50 border border-werewolf-blue;
+  }
+  
+  .chat-message {
+    @apply p-3 rounded-lg mb-2;
+  }
+  
+  .chat-message.self {
+    @apply bg-werewolf-accent/20 border border-werewolf-accent/30 ml-auto;
+  }
+  
+  .chat-message.other {
+    @apply bg-werewolf-blue/30 border border-werewolf-blue/50;
+  }
+  
+  .chat-message.system {
+    @apply bg-werewolf-gold/10 border border-werewolf-gold/30 text-center text-werewolf-gold;
+  }
+}
+
+/* 滚动条样式 */
+::-webkit-scrollbar {
+  width: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: #1a1a2e;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #0f3460;
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #e94560;
+}
