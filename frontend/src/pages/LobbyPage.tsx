@@ -24,8 +24,8 @@ import type { AIProvider, GameConfig } from '../types/game'
 export default function LobbyPage() {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
-  const { roomList, setRoomList, setError } = useGameStore()
-  const { getRoomList, createRoom, connect } = useSocket()
+  const { roomList, setRoomList, setError, setCurrentRoom, setCurrentPlayer } = useGameStore()
+  const { getRoomList, createRoom, joinRoom, connect } = useSocket()
   
   const [showCreateModal, setShowCreateModal] = useState(false)
   const [gameMode, setGameMode] = useState<'ai-vs-ai' | 'human-vs-ai'>(() => {
@@ -100,9 +100,26 @@ export default function LobbyPage() {
     gameConfig: GameConfig
     aiConfigs: any[]
   }) {
+    console.log('handleCreateRoom 被调用', data)
     try {
       const result = await createRoom(data)
+      console.log('createRoom 结果:', result)
       if (result.success && result.roomId) {
+        // 使用后端返回的房间信息
+        if (result.room) {
+          setCurrentRoom(result.room)
+        }
+        setCurrentPlayer({
+          id: '',
+          name: data.playerName,
+          avatar: `https://api.dicebear.com/7.x/avataaars/svg?seed=${data.playerName}`,
+          type: 'human',
+          role: null,
+          isAlive: true,
+          seatNumber: 0,
+          isReady: false,
+        })
+        
         navigate(`/room/${result.roomId}`)
       } else {
         setError(result.error || '创建房间失败')
@@ -212,7 +229,7 @@ function RoomCard({ room }: { room: any }) {
  * 创建房间弹窗组件
  */
 function CreateRoomModal({ 
-  gameMode, 
+  gameMode: initialGameMode, 
   onClose, 
   onCreate 
 }: { 
@@ -220,6 +237,7 @@ function CreateRoomModal({
   onClose: () => void
   onCreate: (data: any) => void
 }) {
+  const [gameMode, setGameMode] = useState(initialGameMode)
   const [step, setStep] = useState(1)
   const [roomName, setRoomName] = useState('')
   const [playerName, setPlayerName] = useState('')
@@ -241,11 +259,33 @@ function CreateRoomModal({
   }, [gameMode])
   
   const handleCreate = () => {
+    console.log('handleCreate 被调用')
+    console.log('aiConfigs:', aiConfigs)
+    
+    const validAiConfigs = aiConfigs.filter(ai => ai.provider && ai.apiKey)
+    console.log('validAiConfigs:', validAiConfigs)
+    
+    // 转换为后端期望的格式
+    const formattedAiConfigs = validAiConfigs.map(ai => ({
+      name: ai.name,
+      avatar: `https://api.dicebear.com/7.x/bottts/svg?seed=${ai.name}`,
+      modelConfig: {
+        provider: ai.provider,
+        model: ai.model,
+        apiKey: ai.apiKey,
+        apiUrl: ai.apiUrl || '',
+        temperature: ai.temperature ?? 0.7,
+      },
+      personality: ai.personality || 'analytical',
+    }))
+    
+    console.log('formattedAiConfigs:', formattedAiConfigs)
+    
     onCreate({
       name: roomName || '新房間',
       playerName: playerName || '玩家',
       gameConfig,
-      aiConfigs: aiConfigs.filter(ai => ai.provider && ai.apiKey),
+      aiConfigs: formattedAiConfigs,
     })
   }
   
@@ -308,7 +348,7 @@ function CreateRoomModal({
               </label>
               <div className="grid grid-cols-2 gap-4">
                 <button
-                  onClick={() => {}}
+                  onClick={() => setGameMode('ai-vs-ai')}
                   className={`p-4 rounded-lg border text-left transition-all ${
                     gameMode === 'ai-vs-ai'
                       ? 'border-werewolf-accent bg-werewolf-accent/10'
@@ -320,7 +360,7 @@ function CreateRoomModal({
                   <div className="text-sm text-gray-400">纯AI自动对战</div>
                 </button>
                 <button
-                  onClick={() => {}}
+                  onClick={() => setGameMode('human-vs-ai')}
                   className={`p-4 rounded-lg border text-left transition-all ${
                     gameMode === 'human-vs-ai'
                       ? 'border-werewolf-accent bg-werewolf-accent/10'
@@ -496,6 +536,7 @@ function StepIndicator({ step, current, label }: { step: number; current: number
 
 /**
  * AI配置卡片组件
+ * 支持从已保存的模型配置中快速选择
  */
 function AIConfigCard({ index, config, onChange }: { 
   index: number
@@ -504,6 +545,28 @@ function AIConfigCard({ index, config, onChange }: {
 }) {
   const [isExpanded, setIsExpanded] = useState(false)
   const provider = AI_PROVIDERS.find(p => p.value === config.provider)
+  
+  // 读取已保存的模型配置
+  const [savedModels] = useState<any[]>(() => {
+    try {
+      const stored = localStorage.getItem('ai_models')
+      return stored ? JSON.parse(stored) : []
+    } catch {
+      return []
+    }
+  })
+  
+  // 应用已保存的模型配置
+  const handleApplySavedModel = (model: any) => {
+    onChange({
+      provider: model.provider,
+      model: model.model,
+      apiKey: model.apiKey,
+      apiUrl: model.apiUrl || '',
+      temperature: model.temperature ?? 0.7,
+      savedModelId: model.id,
+    })
+  }
   
   return (
     <div className="bg-werewolf-dark/50 rounded-lg border border-werewolf-blue/30 overflow-hidden">
@@ -525,6 +588,28 @@ function AIConfigCard({ index, config, onChange }: {
       
       {isExpanded && (
         <div className="px-4 pb-4 space-y-4">
+          {/* 快速选择已保存的模型 */}
+          {savedModels.length > 0 && (
+            <div>
+              <label className="block text-sm text-gray-400 mb-2">快速选择已保存的模型</label>
+              <div className="flex flex-wrap gap-2">
+                {savedModels.map((model) => (
+                  <button
+                    key={model.id}
+                    onClick={() => handleApplySavedModel(model)}
+                    className={`px-3 py-1.5 rounded-lg text-sm border transition-all ${
+                      config.savedModelId === model.id
+                        ? 'border-werewolf-accent bg-werewolf-accent/20 text-werewolf-accent'
+                        : 'border-werewolf-blue/30 hover:border-werewolf-blue/50 text-gray-300'
+                    }`}
+                  >
+                    {model.name}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          
           <div className="grid grid-cols-2 gap-4">
             <div>
               <label className="block text-sm text-gray-400 mb-1">提供商</label>

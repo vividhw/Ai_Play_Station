@@ -120,7 +120,10 @@ export class RoomManager {
     
     // 设置座位号
     player.seatNumber = room.players.length + 1;
-    player.isReady = false;
+    // 只有非房主才设置为未准备
+    if (player.id !== room.hostId) {
+      player.isReady = false;
+    }
     
     room.players.push(player);
     this.playerRooms.set(player.id, roomId);
@@ -200,18 +203,22 @@ export class RoomManager {
   /**
    * 开始游戏
    */
-  startGame(roomId: string): GameState | null {
+  async startGame(roomId: string): Promise<GameState | null> {
     const room = this.rooms.get(roomId);
     if (!room) return null;
     
     // 检查是否所有玩家都准备好了
     const humanPlayers = room.players.filter(p => p.type === 'human');
+    console.log('人类玩家:', humanPlayers.length, '准备状态:', humanPlayers.map(p => ({ name: p.name, isReady: p.isReady })));
     if (humanPlayers.length > 0 && !humanPlayers.every(p => p.isReady)) {
+      console.log('有玩家未准备');
       return null;
     }
     
     // 检查人数是否足够
+    console.log('总人数:', room.players.length);
     if (room.players.length < 6) {
+      console.log('人数不足');
       return null;
     }
     
@@ -220,7 +227,7 @@ export class RoomManager {
     this.gameEngines.set(roomId, engine);
     
     // 开始游戏
-    const gameState = engine.start();
+    const gameState = await engine.start();
     
     // 更新房间状态
     room.status = 'running';

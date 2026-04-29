@@ -13,11 +13,11 @@ export default defineConfig({
     port: 3000,
     proxy: {
       '/api': {
-        target: 'http://localhost:3001',
-        changeOrigin: true,
-      },
-      '/socket.io': {
-        target: 'http://localhost:3001',
+        target: 'http://localhost:3100',
+      changeOrigin: true,
+    },
+    '/socket.io': {
+      target: 'http://localhost:3100',
         changeOrigin: true,
         ws: true,
       },

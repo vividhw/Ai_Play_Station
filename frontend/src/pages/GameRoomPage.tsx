@@ -34,22 +34,18 @@ export default function GameRoomPage() {
     showRole,
     spectators,
     isSpectator,
+    currentRoom,
   } = useGameStore()
-  const { connect, leaveRoom, playerAction, sendMessage } = useSocket()
+  const { connect, leaveRoom, playerAction, sendMessage, startGame } = useSocket()
+  const store = useGameStore()
   
   const [inputMessage, setInputMessage] = useState('')
   const messagesEndRef = useRef<HTMLDivElement>(null)
   
-  // 连接并加入房间
+  // 连接 Socket（单例模式，不会重复创建）
   useEffect(() => {
     if (roomId) {
       connect()
-    }
-    
-    return () => {
-      if (roomId) {
-        leaveRoom(roomId)
-      }
     }
   }, [roomId])
   
@@ -87,7 +83,48 @@ export default function GameRoomPage() {
       <div className="flex items-center justify-center min-h-screen">
         <div className="text-center">
           <div className="w-12 h-12 border-4 border-werewolf-accent border-t-transparent rounded-full animate-spin mx-auto mb-4" />
-          <p className="text-gray-400">加载游戏中...</p>
+          <p className="text-gray-400">等待游戏开始...</p>
+          <p className="text-sm text-gray-500 mt-2">
+            {currentRoom?.players?.length || 1} / {currentRoom?.maxPlayers || 12} 玩家已准备
+          </p>
+          <div className="mt-6 space-y-2">
+            {currentRoom?.players?.map((player) => (
+              <div key={player.id} className="flex items-center space-x-2 text-sm text-gray-300">
+                <span>{player.name}</span>
+                <span className="text-xs text-gray-500">
+                  {player.type === 'human' ? '(人类)' : '(AI)'}
+                </span>
+                {player.isReady && <span className="text-green-400">已准备</span>}
+              </div>
+            )) || (
+              <div className="text-sm text-gray-500">暂无其他玩家</div>
+            )}
+          </div>
+          <div className="mt-6 space-x-3">
+            <button 
+              onClick={() => navigate('/lobby')}
+              className="btn-secondary text-sm"
+            >
+              返回大厅
+            </button>
+            {currentPlayer?.type === 'human' && (
+              <button 
+                onClick={async () => {
+                  if (roomId) {
+                    const result = await startGame(roomId)
+                    if (result.success) {
+                      console.log('游戏开始成功')
+                    } else {
+                      console.error('游戏开始失败:', result.error)
+                    }
+                  }
+                }}
+                className="btn-primary text-sm"
+              >
+                开始游戏
+              </button>
+            )}
+          </div>
         </div>
       </div>
     )

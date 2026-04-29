@@ -3,6 +3,7 @@
  * 初始化Express和Socket.IO服务
  */
 
+import 'dotenv/config';
 import express from 'express';
 import { createServer } from 'http';
 import { Server } from 'socket.io';
@@ -77,22 +78,24 @@ io.on('connection', (socket) => {
         role: null,
         isAlive: true,
         seatNumber: 0,
-        isReady: false,
+        isReady: true, // 房主默认准备
         socketId: socket.id,
       };
       
       // 创建房间
       const room = roomManager.createRoom(name, hostPlayer.id, gameConfig, aiConfigs);
+      console.log('房间创建 - hostId:', hostPlayer.id, '房主名称:', hostPlayer.name);
       
       // 房主加入房间
       roomManager.joinRoom(room.id, hostPlayer);
+      console.log('房主加入房间 - 玩家列表:', room.players.map(p => ({ id: p.id, name: p.name, type: p.type })));
       
       // 加入Socket房间
       socket.join(room.id);
       
       console.log(`房间创建: ${room.id}`);
       
-      callback({ success: true, roomId: room.id });
+      callback({ success: true, roomId: room.id, room });
     } catch (error: any) {
       console.error('创建房间失败:', error);
       callback({ success: false, error: error.message });
@@ -202,8 +205,9 @@ io.on('connection', (socket) => {
   
   /**
    * 开始游戏
+   * 通过 socket.id 动态匹配房间内的人类玩家，解决页面切换导致 socketId 变化的问题
    */
-  socket.on('game:start', (data, callback) => {
+  socket.on('game:start', async (data, callback) => {
     try {
       const { roomId } = data;
       
@@ -213,17 +217,28 @@ io.on('connection', (socket) => {
         return;
       }
       
-      // 检查是否是房主
-      const player = room.players.find(p => p.socketId === socket.id);
-      if (!player || player.id !== room.hostId) {
-        callback({ success: false, error: '只有房主可以开始游戏' });
+      // 通过 socket.id 查找当前连接的人类玩家
+      // 如果找不到，则更新第一个人类玩家的 socketId（页面切换后 socketId 会变）
+      let player = room.players.find(p => p.socketId === socket.id && p.type === 'human');
+      
+      if (!player) {
+        // socketId 可能因为页面切换而变化，尝试匹配第一个没有 socketId 或 socketId 不匹配的人类玩家
+        player = room.players.find(p => p.type === 'human');
+        if (player) {
+          console.log('更新玩家 socketId:', player.name, '旧:', player.socketId, '新:', socket.id);
+          player.socketId = socket.id;
+        }
+      }
+      
+      if (!player) {
+        callback({ success: false, error: '没有人类玩家在房间中' });
         return;
       }
       
       // 开始游戏
-      const gameState = roomManager.startGame(roomId);
+      const gameState = await roomManager.startGame(roomId);
       if (!gameState) {
-        callback({ success: false, error: '开始游戏失败' });
+        callback({ success: false, error: '开始游戏失败，请检查人数是否足够（至少6人）' });
         return;
       }
       

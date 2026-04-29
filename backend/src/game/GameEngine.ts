@@ -72,7 +72,7 @@ export class GameEngine {
   /**
    * 开始游戏
    */
-  start(): GameState {
+  async start(): Promise<GameState> {
     // 分配角色
     this.assignRoles();
     
@@ -85,7 +85,7 @@ export class GameEngine {
     this.addSystemMessage('游戏开始！第1轮夜晚降临。');
     
     // 开始夜晚阶段
-    this.startNightPhase();
+    await this.startNightPhase();
     
     return this.getState();
   }
@@ -112,12 +112,12 @@ export class GameEngine {
   /**
    * 开始夜晚阶段
    */
-  private startNightPhase(): void {
+  private async startNightPhase(): Promise<void> {
     this.gameState.phase = 'night';
     this.addSystemMessage(`第${this.gameState.round}轮夜晚，请闭眼。`);
     
     // 按顺序执行夜间行动
-    this.processNightActions();
+    await this.processNightActions();
   }
   
   /**
