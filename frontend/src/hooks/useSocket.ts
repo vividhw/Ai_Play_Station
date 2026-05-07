@@ -72,6 +72,32 @@ function setupGlobalListeners(socket: GameSocket) {
     }
   });
 
+  socket.on('game:state', (data) => {
+    const store = useGameStore.getState();
+    if (store.gameState) {
+      store.setGameState({
+        ...store.gameState,
+        players: data.players,
+        status: data.status as any,
+        phase: data.phase as any,
+        round: data.round,
+        currentActorId: data.currentActorId,
+        currentSpeakerId: data.currentSpeakerId,
+      });
+      store.setCurrentPhase(data.phase as any);
+      store.setSpectators(data.spectators);
+    }
+    // 同时更新房间信息
+    if (store.currentRoom) {
+      store.setCurrentRoom({
+        ...store.currentRoom,
+        players: data.players,
+        spectators: data.spectators,
+        status: data.status as any,
+      });
+    }
+  });
+
   socket.on('player:joined', (data) => {
     const store = useGameStore.getState();
     store.addMessage({

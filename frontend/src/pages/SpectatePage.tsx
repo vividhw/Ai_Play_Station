@@ -7,16 +7,15 @@ import { useEffect, useState, useRef } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { useGameStore } from '../stores/gameStore'
 import { useSocket } from '../hooks/useSocket'
-import { 
-  Eye, 
-  Users, 
-  Clock, 
+import {
+  Eye,
+  Users,
   LogOut,
   Skull,
   Moon,
   Sun
 } from 'lucide-react'
-import { PHASE_NAMES, ROLE_NAMES, ROLE_COLORS } from '../utils/constants'
+import { PHASE_NAMES } from '../utils/constants'
 
 export default function SpectatePage() {
   const { roomId } = useParams<{ roomId: string }>()
@@ -30,7 +29,7 @@ export default function SpectatePage() {
   } = useGameStore()
   const { connect, spectateRoom, leaveSpectate } = useSocket()
   
-  const [spectatorName, setSpectatorName] = useState(`观战者${Math.floor(Math.random() * 1000)}`)
+  const [spectatorName] = useState(`观战者${Math.floor(Math.random() * 1000)}`)
   const [hasJoined, setHasJoined] = useState(false)
   const messagesEndRef = useRef<HTMLDivElement>(null)
   

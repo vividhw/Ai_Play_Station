@@ -37,11 +37,20 @@ function getRoleCamp(role: Role): Camp {
 export class GameEngine {
   private gameState: GameState;
   private room: GameRoom;
-  private actionCallbacks: Map<string, Function[]>;
-  
+  private pendingResolve: (() => void) | null = null;
+
+  // 女巫药水使用追踪
+  private witchHasAntidote = true;
+  private witchHasPoison = true;
+
+  // 夜间死亡的猎人（白天公布死亡时触发开枪）
+  private pendingHunterDeaths: string[] = [];
+
+  // 最大轮次限制，防止无限平局
+  private static readonly MAX_ROUNDS = 25;
+
   constructor(room: GameRoom) {
     this.room = room;
-    this.actionCallbacks = new Map();
     this.gameState = this.createInitialState();
   }
   
@@ -71,22 +80,23 @@ export class GameEngine {
   
   /**
    * 开始游戏
+   * 初始化后立即返回，夜晚阶段异步执行（由计时器和AI循环驱动）
    */
-  async start(): Promise<GameState> {
+  start(): GameState {
     // 分配角色
     this.assignRoles();
-    
+
     // 更新状态
     this.gameState.status = 'running';
     this.gameState.phase = 'night';
     this.gameState.round = 1;
-    
+
     // 添加系统消息
     this.addSystemMessage('游戏开始！第1轮夜晚降临。');
-    
-    // 开始夜晚阶段
-    await this.startNightPhase();
-    
+
+    // 异步启动夜晚阶段（不阻塞返回）
+    this.startNightPhase();
+
     return this.getState();
   }
   
@@ -146,12 +156,15 @@ export class GameEngine {
       await this.waitForAction('check', 30000);
     }
     
-    // 3. 女巫行动
+    // 3. 女巫行动（仅在还有药水时）
     const witch = alivePlayers.find(p => p.role === 'witch');
-    if (witch) {
+    if (witch && (this.witchHasAntidote || this.witchHasPoison)) {
       this.gameState.currentActorId = witch.id;
-      this.addSystemMessage('女巫请睁眼，今晚有人死亡，是否使用解药或毒药？');
-      
+      const options: string[] = [];
+      if (this.witchHasAntidote) options.push('解药');
+      if (this.witchHasPoison) options.push('毒药');
+      this.addSystemMessage(`女巫请睁眼，你还有${options.join('和')}，请选择行动。`);
+
       await this.waitForAction('save', 30000);
     }
     
@@ -167,36 +180,42 @@ export class GameEngine {
    */
   private processNightResult(): void {
     const deaths: string[] = [];
-    
+
     // 处理狼人击杀
     const killAction = this.gameState.nightActions.find(
       a => a.action === 'kill' && a.round === this.gameState.round
     );
-    
+
     if (killAction) {
       const target = this.gameState.players.find(p => p.id === killAction.targetId);
       if (target && target.isAlive) {
-        // 检查女巫是否救人
-        const saveAction = this.gameState.nightActions.find(
-          a => a.action === 'save' && a.round === this.gameState.round
-        );
-        
+        // 检查女巫是否救人（仅在解药可用时）
+        const saveAction = this.witchHasAntidote
+          ? this.gameState.nightActions.find(
+              a => a.action === 'save' && a.round === this.gameState.round
+            )
+          : undefined;
+
         if (!saveAction) {
           target.isAlive = false;
           deaths.push(target.id);
           this.addDeathMessage(target.name, '被狼人杀害');
         } else {
+          this.witchHasAntidote = false;
           this.addSystemMessage('女巫使用解药救活了被狼人袭击的玩家。');
         }
       }
     }
-    
-    // 处理女巫毒药
-    const poisonAction = this.gameState.nightActions.find(
-      a => a.action === 'poison' && a.round === this.gameState.round
-    );
-    
+
+    // 处理女巫毒药（仅在毒药可用时）
+    const poisonAction = this.witchHasPoison
+      ? this.gameState.nightActions.find(
+          a => a.action === 'poison' && a.round === this.gameState.round
+        )
+      : undefined;
+
     if (poisonAction) {
+      this.witchHasPoison = false;
       const target = this.gameState.players.find(p => p.id === poisonAction.targetId);
       if (target && target.isAlive) {
         target.isAlive = false;
@@ -204,12 +223,20 @@ export class GameEngine {
         this.addDeathMessage(target.name, '被女巫毒死');
       }
     }
-    
+
+    // 记录夜间死亡的猎人（在天亮时触发开枪）
+    for (const deadId of deaths) {
+      const deadPlayer = this.gameState.players.find(p => p.id === deadId);
+      if (deadPlayer && deadPlayer.role === 'hunter') {
+        this.pendingHunterDeaths.push(deadId);
+      }
+    }
+
     // 检查游戏是否结束
     if (this.checkGameEnd()) {
       return;
     }
-    
+
     // 清除当前行动者
     this.gameState.currentActorId = undefined;
   }
@@ -220,7 +247,7 @@ export class GameEngine {
   private startDayPhase(): void {
     this.gameState.phase = 'daytime';
     this.addSystemMessage(`第${this.gameState.round}轮白天，天亮了。`);
-    
+
     // 公布死亡信息
     const deadPlayers = this.gameState.players.filter(p => !p.isAlive);
     if (deadPlayers.length > 0) {
@@ -229,6 +256,12 @@ export class GameEngine {
     } else {
       this.addSystemMessage('昨晚是平安夜，无人死亡。');
     }
+
+    // 处理夜间死亡的猎人开枪
+    for (const hunterId of this.pendingHunterDeaths) {
+      this.processHunterShoot(hunterId);
+    }
+    this.pendingHunterDeaths = [];
     
     // 开始发言
     this.startSpeaking();
@@ -320,8 +353,7 @@ export class GameEngine {
         
         // 检查猎人
         if (target.role === 'hunter') {
-          this.addSystemMessage('猎人死亡，可以开枪带走一名玩家。');
-          // 处理猎人开枪
+          this.processHunterShoot(target.id);
         }
       }
     }
@@ -336,18 +368,53 @@ export class GameEngine {
   }
   
   /**
+   * 处理猎人开枪
+   */
+  private processHunterShoot(hunterId: string): void {
+    const hunter = this.gameState.players.find(p => p.id === hunterId);
+    if (!hunter) return;
+
+    const alivePlayers = this.gameState.players.filter(
+      p => p.isAlive && p.id !== hunterId
+    );
+    if (alivePlayers.length === 0) return;
+
+    // 随机选择一个目标
+    const target = alivePlayers[Math.floor(Math.random() * alivePlayers.length)];
+    target.isAlive = false;
+    this.addDeathMessage(target.name, '被猎人开枪带走');
+    this.addSystemMessage(`猎人 ${hunter.name} 开枪带走了 ${target.name}。`);
+  }
+
+  /**
    * 进入下一轮
    */
   private nextRound(): void {
     this.gameState.round++;
+
+    // 最大轮次检查，防止无限平局
+    if (this.gameState.round > GameEngine.MAX_ROUNDS) {
+      this.gameState.status = 'finished';
+      this.gameState.phase = 'ended';
+      this.addSystemMessage(`游戏达到最大轮次（${GameEngine.MAX_ROUNDS}轮），游戏结束。`);
+      // 判定胜利方：存活狼人数 >= 存活好人数 → 狼人赢，否则好人赢
+      const alive = this.gameState.players.filter(p => p.isAlive);
+      const aliveWolves = alive.filter(p => p.role === 'werewolf');
+      const aliveGood = alive.filter(p => p.role !== 'werewolf');
+      this.gameState.winner = aliveWolves.length >= aliveGood.length ? 'werewolf' : 'villager';
+      const winnerName = this.gameState.winner === 'werewolf' ? '狼人阵营' : '好人阵营';
+      this.addSystemMessage(`游戏结束！${winnerName} 获胜！`);
+      return;
+    }
+
     this.gameState.votes = [];
     this.gameState.currentActorId = undefined;
-    
+
     // 检查游戏是否结束
     if (this.checkGameEnd()) {
       return;
     }
-    
+
     // 进入夜晚
     this.startNightPhase();
   }
@@ -426,6 +493,8 @@ export class GameEngine {
           targetId,
           round: this.gameState.round,
         });
+        // 通知等待中的夜间阶段，有玩家提交行动
+        this.notifyAction();
         return true;
         
       default:
@@ -434,14 +503,30 @@ export class GameEngine {
   }
   
   /**
-   * 等待行动
+   * 等待行动（可被 notifyAction 提前唤醒）
    */
   private waitForAction(actionType: string, timeout: number): Promise<void> {
     return new Promise((resolve) => {
-      setTimeout(() => {
+      const timeoutId = setTimeout(() => {
+        this.pendingResolve = null;
         resolve();
       }, timeout);
+
+      this.pendingResolve = () => {
+        clearTimeout(timeoutId);
+        this.pendingResolve = null;
+        resolve();
+      };
     });
+  }
+
+  /**
+   * 通知引擎有玩家提交了行动，提前唤醒当前等待
+   */
+  notifyAction(): void {
+    if (this.pendingResolve) {
+      this.pendingResolve();
+    }
   }
   
   /**

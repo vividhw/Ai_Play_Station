@@ -7,28 +7,28 @@ import { useState, useEffect } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useGameStore } from '../stores/gameStore'
 import { useSocket } from '../hooks/useSocket'
-import { 
-  Plus, 
-  Users, 
-  Eye, 
-  Play, 
-  Settings, 
+import {
+  Plus,
+  Users,
+  Eye,
+  Play,
   X,
   Bot,
   User,
   ChevronRight
 } from 'lucide-react'
 import { AI_PROVIDERS, AI_PERSONALITIES, DEFAULT_AI_CONFIGS, DEFAULT_GAME_CONFIG } from '../utils/constants'
+import * as modelApi from '../services/modelApi'
 import type { AIProvider, GameConfig } from '../types/game'
 
 export default function LobbyPage() {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const { roomList, setRoomList, setError, setCurrentRoom, setCurrentPlayer } = useGameStore()
-  const { getRoomList, createRoom, joinRoom, connect } = useSocket()
-  
+  const { getRoomList, createRoom, connect } = useSocket()
+
   const [showCreateModal, setShowCreateModal] = useState(false)
-  const [gameMode, setGameMode] = useState<'ai-vs-ai' | 'human-vs-ai'>(() => {
+  const [gameMode] = useState<'ai-vs-ai' | 'human-vs-ai'>(() => {
     const mode = searchParams.get('mode')
     return mode === 'human-vs-ai' ? 'human-vs-ai' : 'ai-vs-ai'
   })
@@ -379,14 +379,15 @@ function CreateRoomModal({
                 <label className="block text-sm font-medium text-gray-300 mb-2">
                   玩家数量
                 </label>
-                <input
-                  type="number"
+                <select
                   value={gameConfig.playerCount}
                   onChange={(e) => setGameConfig({...gameConfig, playerCount: parseInt(e.target.value)})}
-                  min={6}
-                  max={16}
                   className="input-field"
-                />
+                >
+                  <option value={6}>6 人局</option>
+                  <option value={9}>9 人局</option>
+                  <option value={12}>12 人局</option>
+                </select>
               </div>
               <div>
                 <label className="block text-sm font-medium text-gray-300 mb-2">
@@ -538,23 +539,20 @@ function StepIndicator({ step, current, label }: { step: number; current: number
  * AI配置卡片组件
  * 支持从已保存的模型配置中快速选择
  */
-function AIConfigCard({ index, config, onChange }: { 
+function AIConfigCard({ index: _index, config, onChange }: {
   index: number
   config: any
-  onChange: (updated: any) => void 
+  onChange: (updated: any) => void
 }) {
   const [isExpanded, setIsExpanded] = useState(false)
   const provider = AI_PROVIDERS.find(p => p.value === config.provider)
   
-  // 读取已保存的模型配置
-  const [savedModels] = useState<any[]>(() => {
-    try {
-      const stored = localStorage.getItem('ai_models')
-      return stored ? JSON.parse(stored) : []
-    } catch {
-      return []
-    }
-  })
+  // 从后端加载已保存的模型配置
+  const [savedModels, setSavedModels] = useState<modelApi.ModelConfig[]>([])
+  
+  useEffect(() => {
+    modelApi.fetchModels().then(setSavedModels).catch(() => {})
+  }, [])
   
   // 应用已保存的模型配置
   const handleApplySavedModel = (model: any) => {

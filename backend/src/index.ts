@@ -10,8 +10,9 @@ import { Server } from 'socket.io';
 import cors from 'cors';
 import { RoomManager } from './game/RoomManager';
 import { AIAgent } from './ai/AIAgent';
-import type { Player, Spectator } from './types/game';
+import type { Player, Spectator, GameAction, ActionType } from './types/game';
 import { v4 as uuidv4 } from 'uuid';
+import * as ModelStorage from './storage/ModelStorage';
 
 // 初始化应用
 const app = express();
@@ -40,6 +41,83 @@ setInterval(() => {
 // 健康检查
 app.get('/api/health', (req, res) => {
   res.json({ status: 'ok', timestamp: Date.now() });
+});
+
+// ===== 模型配置 API =====
+
+/** 获取所有模型配置 */
+app.get('/api/models', (_req, res) => {
+  try {
+    const models = ModelStorage.loadModels();
+    res.json({ success: true, models });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+/** 获取单个模型配置 */
+app.get('/api/models/:id', (req, res) => {
+  try {
+    const model = ModelStorage.getModelById(req.params.id);
+    if (!model) {
+      res.status(404).json({ success: false, error: '模型不存在' });
+      return;
+    }
+    res.json({ success: true, model });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+/** 添加模型配置 */
+app.post('/api/models', (req, res) => {
+  try {
+    const { name, provider, model, apiKey, apiUrl, temperature, personality } = req.body;
+    if (!name || !provider || !model || !apiKey) {
+      res.status(400).json({ success: false, error: '缺少必填字段' });
+      return;
+    }
+    const newModel = ModelStorage.addModel({
+      name,
+      provider,
+      model,
+      apiKey,
+      apiUrl: apiUrl || '',
+      temperature: temperature ?? 0.7,
+      personality: personality || 'analytical',
+    });
+    res.json({ success: true, model: newModel });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+/** 更新模型配置 */
+app.put('/api/models/:id', (req, res) => {
+  try {
+    const updated = ModelStorage.updateModel(req.params.id, req.body);
+    if (!updated) {
+      res.status(404).json({ success: false, error: '模型不存在' });
+      return;
+    }
+    res.json({ success: true, model: updated });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+/** 删除模型配置 */
+app.delete('/api/models/:id', (req, res) => {
+  try {
+    const deleted = ModelStorage.deleteModel(req.params.id);
+    if (!deleted) {
+      res.status(404).json({ success: false, error: '模型不存在' });
+      return;
+    }
+    res.json({ success: true });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error.message });
+  }
 });
 
 // 获取房间列表
@@ -325,10 +403,14 @@ io.on('connection', (socket) => {
             players: gameState.players,
             spectators: room.spectators,
             status: gameState.status,
+            phase: gameState.phase,
+            round: gameState.round,
+            currentActorId: gameState.currentActorId,
+            currentSpeakerId: gameState.currentSpeakerId,
           });
         }
       }
-      
+
       callback({ success });
     } catch (error: any) {
       console.error('玩家行动失败:', error);
@@ -489,124 +571,183 @@ io.on('connection', (socket) => {
 
 /**
  * AI行动循环
- * 驱动AI玩家自动做出决策
+ * 持续监控游戏阶段变化，驱动AI玩家自动做出决策
  */
-async function startAIActionLoop(roomId: string) {
-  const room = roomManager.getRoom(roomId);
-  if (!room) return;
-  
-  const gameState = roomManager.getGameState(roomId);
-  if (!gameState) return;
-  
-  // 获取AI玩家
-  const aiPlayers = gameState.players.filter(p => p.type === 'ai' && p.isAlive);
-  
-  for (const aiPlayer of aiPlayers) {
-    const agent = roomManager.getAIAgent(aiPlayer.id);
-    if (!agent || !aiPlayer.role) continue;
-    
-    // 构建决策请求
-    const alivePlayers = gameState.players.filter(p => p.isAlive);
-    const knownInfo = {
-      checkedPlayers: {},
-      ownRole: aiPlayer.role,
-      teammates: aiPlayer.role === 'werewolf' 
-        ? alivePlayers.filter(p => p.role === 'werewolf' && p.id !== aiPlayer.id).map(p => p.id)
-        : undefined,
-    };
-    
-    const availableActions = getAvailableActions(aiPlayer.role, gameState.phase);
-    
-    const request = {
-      playerId: aiPlayer.id,
-      role: aiPlayer.role,
-      phase: gameState.phase,
-      gameHistory: gameState.messages,
-      alivePlayers,
-      knownInfo,
-      availableActions,
-    };
-    
+function startAIActionLoop(roomId: string) {
+  // 跟踪已处理的轮次+阶段，避免重复处理
+  let lastProcessedKey = '';
+
+  const intervalId = setInterval(async () => {
     try {
-      // AI做出决策
-      const decision = await agent.makeDecision(request);
-      
-      // 执行决策
-      if (decision.action !== 'pass') {
-        roomManager.handlePlayerAction(
+      const room = roomManager.getRoom(roomId);
+      if (!room) {
+        clearInterval(intervalId);
+        return;
+      }
+
+      const gameState = roomManager.getGameState(roomId);
+      if (!gameState) {
+        clearInterval(intervalId);
+        return;
+      }
+
+      // 游戏结束时停止循环
+      if (gameState.status === 'finished' || gameState.phase === 'ended') {
+        // 发送最终状态
+        io.to(roomId).emit('game:state', {
           roomId,
-          aiPlayer.id,
-          decision.action,
-          decision.target,
-          decision.message
-        );
-        
-        // 广播AI行动
-        if (decision.action === 'speak' && decision.message) {
-          io.to(roomId).emit('player:speak', {
-            playerId: aiPlayer.id,
-            playerName: aiPlayer.name,
-            message: decision.message,
-            timestamp: Date.now(),
+          players: gameState.players,
+          spectators: room.spectators,
+          status: gameState.status,
+          phase: gameState.phase,
+          round: gameState.round,
+          currentActorId: gameState.currentActorId,
+          currentSpeakerId: gameState.currentSpeakerId,
+        });
+        clearInterval(intervalId);
+        return;
+      }
+
+      // 用轮次+阶段作为去重键，确保每个阶段只处理一次
+      const phaseKey = `${gameState.round}-${gameState.phase}`;
+      if (phaseKey === lastProcessedKey) {
+        return; // 已处理过，跳过
+      }
+      lastProcessedKey = phaseKey;
+
+      console.log(`AI循环: 开始处理 ${phaseKey}`);
+
+      // 获取存活的AI玩家
+      const aiPlayers = gameState.players.filter(
+        p => p.type === 'ai' && p.isAlive
+      );
+
+      // 按角色排序：狼人 → 预言家 → 女巫 → 猎人 → 平民
+      const roleOrder = ['werewolf', 'prophet', 'witch', 'hunter', 'villager'];
+      aiPlayers.sort((a, b) => {
+        const orderA = roleOrder.indexOf(a.role || 'villager');
+        const orderB = roleOrder.indexOf(b.role || 'villager');
+        return orderA - orderB;
+      });
+
+      for (const aiPlayer of aiPlayers) {
+        const agent = roomManager.getAIAgent(aiPlayer.id);
+        if (!agent || !aiPlayer.role) continue;
+
+        // 检查该角色在当前阶段是否有可用的非pass行动
+        const availableActions = getAvailableActions(aiPlayer.role, gameState.phase);
+        const hasNonPassAction = availableActions.some(a => a.type !== 'pass');
+
+        // 如果只有pass可用，跳到下一个玩家
+        if (!hasNonPassAction) continue;
+
+        // 构建决策请求
+        const alivePlayers = gameState.players.filter(p => p.isAlive);
+        const knownInfo = {
+          checkedPlayers: {},
+          ownRole: aiPlayer.role,
+          teammates: aiPlayer.role === 'werewolf'
+            ? alivePlayers
+                .filter(p => p.role === 'werewolf' && p.id !== aiPlayer.id)
+                .map(p => p.id)
+            : undefined,
+        };
+
+        const request = {
+          playerId: aiPlayer.id,
+          role: aiPlayer.role,
+          phase: gameState.phase,
+          gameHistory: gameState.messages,
+          alivePlayers,
+          knownInfo,
+          availableActions,
+        };
+
+        try {
+          const decision = await agent.makeDecision(request);
+
+          if (decision.action !== 'pass') {
+            roomManager.handlePlayerAction(
+              roomId,
+              aiPlayer.id,
+              decision.action,
+              decision.target,
+              decision.message
+            );
+
+            // 广播AI发言
+            if (decision.action === 'speak' && decision.message) {
+              io.to(roomId).emit('player:speak', {
+                playerId: aiPlayer.id,
+                playerName: aiPlayer.name,
+                message: decision.message,
+                timestamp: Date.now(),
+              });
+            }
+          }
+
+          // 更新AI记忆
+          agent.updateMemory({
+            round: gameState.round,
+            phase: gameState.phase,
+            event: `${decision.action}: ${decision.reasoning || ''}`,
+            targetId: decision.target,
           });
+
+          // 延迟让游戏更有节奏感
+          await new Promise(resolve => setTimeout(resolve, 2000));
+        } catch (error) {
+          console.error(`AI决策失败: ${aiPlayer.name}`, error);
         }
       }
-      
-      // 更新AI记忆
-      agent.updateMemory({
-        round: gameState.round,
-        phase: gameState.phase,
-        event: `${decision.action}: ${decision.reasoning || ''}`,
-        targetId: decision.target,
-      });
-      
-      // 延迟一下，让游戏更有节奏感
-      await new Promise(resolve => setTimeout(resolve, 2000));
-      
+
+      // 更新游戏状态到所有客户端
+      const updatedState = roomManager.getGameState(roomId);
+      if (updatedState) {
+        io.to(roomId).emit('game:state', {
+          roomId,
+          players: updatedState.players,
+          spectators: room.spectators,
+          status: updatedState.status,
+          phase: updatedState.phase,
+          round: updatedState.round,
+          currentActorId: updatedState.currentActorId,
+          currentSpeakerId: updatedState.currentSpeakerId,
+        });
+      }
     } catch (error) {
-      console.error(`AI决策失败: ${aiPlayer.name}`, error);
+      console.error('AI循环错误:', error);
     }
-  }
-  
-  // 更新游戏状态
-  const updatedState = roomManager.getGameState(roomId);
-  if (updatedState) {
-    io.to(roomId).emit('game:state', {
-      roomId,
-      players: updatedState.players,
-      spectators: room.spectators,
-      status: updatedState.status,
-    });
-  }
+  }, 3000); // 每3秒检查一次阶段变化
 }
 
 /**
  * 获取可用行动
  */
-function getAvailableActions(role: string, phase: string): Array<{ type: string; description: string; targetRequired: boolean }> {
-  const actions = [];
-  
+function getAvailableActions(role: string, phase: string): GameAction[] {
+  const actions: GameAction[] = [];
+
   if (phase === 'night') {
     switch (role) {
       case 'werewolf':
-        actions.push({ type: 'kill', description: '选择要击杀的目标', targetRequired: true });
+        actions.push({ type: 'kill' as ActionType, description: '选择要击杀的目标', targetRequired: true });
         break;
       case 'prophet':
-        actions.push({ type: 'check', description: '选择要查验的玩家', targetRequired: true });
+        actions.push({ type: 'check' as ActionType, description: '选择要查验的玩家', targetRequired: true });
         break;
       case 'witch':
-        actions.push({ type: 'save', description: '使用解药救人', targetRequired: false });
-        actions.push({ type: 'poison', description: '使用毒药毒人', targetRequired: true });
+        actions.push({ type: 'save' as ActionType, description: '使用解药救人', targetRequired: false });
+        actions.push({ type: 'poison' as ActionType, description: '使用毒药毒人', targetRequired: true });
         break;
     }
   } else if (phase === 'daytime') {
-    actions.push({ type: 'speak', description: '发表你的观点', targetRequired: false });
+    actions.push({ type: 'speak' as ActionType, description: '发表你的观点', targetRequired: false });
   } else if (phase === 'voting') {
-    actions.push({ type: 'vote', description: '投票处决一名玩家', targetRequired: true });
+    actions.push({ type: 'vote' as ActionType, description: '投票处决一名玩家', targetRequired: true });
   }
-  
-  actions.push({ type: 'pass', description: '跳过', targetRequired: false });
-  
+
+  actions.push({ type: 'pass' as ActionType, description: '跳过', targetRequired: false });
+
   return actions;
 }
 

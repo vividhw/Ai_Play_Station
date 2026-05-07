@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.env
+*.log
+
+# API Key 数据文件
+backend/data/

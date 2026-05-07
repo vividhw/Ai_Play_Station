@@ -29,6 +29,9 @@ export type GamePhase =
 /** 游戏状态 */
 export type GameStatus = 'idle' | 'running' | 'paused' | 'finished';
 
+/** 连接状态 */
+export type ConnectionStatus = 'connecting' | 'connected' | 'disconnected' | 'reconnecting' | 'error';
+
 /** AI模型提供商 */
 export type AIProvider = 
   | 'openai' 
@@ -73,12 +76,15 @@ export interface Player {
   modelConfig?: AIModelConfig;
   /** 是否已准备 */
   isReady: boolean;
+  /** Socket连接ID */
+  socketId?: string;
 }
 
 /** 观战者 */
 export interface Spectator {
   id: string;
   name: string;
+  socketId: string;
   joinedAt: number;
 }
 
@@ -123,6 +129,7 @@ export interface GameRoom {
   status: GameStatus;
   gameState: GameState | null;
   createdAt: number;
+  gameConfig: GameConfig;
 }
 
 /** 游戏状态 */
@@ -203,7 +210,7 @@ export interface AIDecisionResponse {
 
 /** 已知信息 */
 export interface KnownInfo {
-  checkedPlayers: Map<string, Camp>;
+  checkedPlayers: Record<string, Camp>;
   ownRole: Role;
   teammates?: string[];
 }

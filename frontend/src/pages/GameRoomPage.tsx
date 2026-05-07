@@ -36,9 +36,8 @@ export default function GameRoomPage() {
     isSpectator,
     currentRoom,
   } = useGameStore()
-  const { connect, leaveRoom, playerAction, sendMessage, startGame } = useSocket()
-  const store = useGameStore()
-  
+  const { connect, playerAction, sendMessage, startGame } = useSocket()
+
   const [inputMessage, setInputMessage] = useState('')
   const messagesEndRef = useRef<HTMLDivElement>(null)
   
@@ -69,12 +68,13 @@ export default function GameRoomPage() {
     })
   }
   
-  const handleAction = (action: string, targetId?: string) => {
+  const handleAction = (action: string, targetId?: string, message?: string) => {
     if (!roomId) return
     playerAction({
       roomId,
       action,
       targetId,
+      message,
     })
   }
   
@@ -428,21 +428,22 @@ function ChatMessage({ message, isSelf }: { message: any; isSelf: boolean }) {
 /**
  * 操作面板组件
  */
-function ActionPanel({ 
-  phase, 
-  role, 
+function ActionPanel({
+  phase,
+  role,
   selectedPlayerId,
   onAction,
-  onVote 
-}: { 
+  onVote
+}: {
   phase: string
   role?: string | null
   selectedPlayerId: string | null
-  onAction: (action: string, targetId?: string) => void
+  onAction: (action: string, targetId?: string, message?: string) => void
   onVote: (targetId: string) => void
 }) {
+  const [speakMessage, setSpeakMessage] = useState('')
   const actions = []
-  
+
   if (phase === 'night') {
     switch (role) {
       case 'werewolf':
@@ -461,29 +462,64 @@ function ActionPanel({
   } else if (phase === 'voting') {
     actions.push({ label: '投票', action: 'vote', icon: <Vote className="w-4 h-4" /> })
   }
-  
+
   return (
     <div className="card">
       <h3 className="text-lg font-bold text-werewolf-light mb-4">操作面板</h3>
-      <div className="flex items-center space-x-3">
-        {actions.map((action) => (
-          <button
-            key={action.action}
-            onClick={() => {
-              if (action.action === 'vote') {
-                if (selectedPlayerId) onVote(selectedPlayerId)
-              } else {
-                onAction(action.action, selectedPlayerId || undefined)
+
+      {/* 发言输入框 */}
+      {phase === 'daytime' && (
+        <div className="flex items-center space-x-2 mb-4">
+          <input
+            type="text"
+            value={speakMessage}
+            onChange={(e) => setSpeakMessage(e.target.value)}
+            onKeyPress={(e) => {
+              if (e.key === 'Enter' && speakMessage.trim()) {
+                onAction('speak', undefined, speakMessage.trim())
+                setSpeakMessage('')
               }
             }}
-            disabled={action.action !== 'speak' && !selectedPlayerId}
-            className="btn-primary flex items-center space-x-2 disabled:opacity-50 disabled:cursor-not-allowed"
+            placeholder="输入你的发言内容..."
+            className="flex-1 input-field"
+          />
+          <button
+            onClick={() => {
+              if (speakMessage.trim()) {
+                onAction('speak', undefined, speakMessage.trim())
+                setSpeakMessage('')
+              }
+            }}
+            disabled={!speakMessage.trim()}
+            className="btn-primary flex items-center space-x-2 disabled:opacity-50"
           >
-            {action.icon}
-            <span>{action.label}</span>
+            <Send className="w-4 h-4" />
+            <span>发言</span>
           </button>
-        ))}
-        
+        </div>
+      )}
+
+      <div className="flex items-center space-x-3">
+        {actions
+          .filter(a => a.action !== 'speak')
+          .map((action) => (
+            <button
+              key={action.action}
+              onClick={() => {
+                if (action.action === 'vote') {
+                  if (selectedPlayerId) onVote(selectedPlayerId)
+                } else {
+                  onAction(action.action, selectedPlayerId || undefined)
+                }
+              }}
+              disabled={!selectedPlayerId}
+              className="btn-primary flex items-center space-x-2 disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {action.icon}
+              <span>{action.label}</span>
+            </button>
+          ))}
+
         <button
           onClick={() => onAction('pass')}
           className="btn-secondary"
@@ -491,7 +527,7 @@ function ActionPanel({
           跳过
         </button>
       </div>
-      
+
       {!selectedPlayerId && phase !== 'daytime' && (
         <p className="text-sm text-gray-400 mt-2">请先选择一个目标玩家</p>
       )}

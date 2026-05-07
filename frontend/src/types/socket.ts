@@ -27,6 +27,18 @@ export interface ServerToClientEvents {
     spectators: Spectator[];
     status: string;
   }) => void;
+
+  /** 游戏状态同步（服务端主动推送） */
+  'game:state': (data: {
+    roomId: string;
+    players: Player[];
+    spectators: Spectator[];
+    status: string;
+    phase: string;
+    round: number;
+    currentActorId?: string;
+    currentSpeakerId?: string;
+  }) => void;
   
   /** 玩家加入 */
   'player:joined': (data: {

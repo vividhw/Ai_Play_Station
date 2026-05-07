@@ -215,19 +215,20 @@ export class RoomManager {
       return null;
     }
     
-    // 检查人数是否足够
+    // 检查人数是否足够且为受支持的配置
     console.log('总人数:', room.players.length);
-    if (room.players.length < 6) {
-      console.log('人数不足');
+    const VALID_PLAYER_COUNTS = [6, 9, 12];
+    if (!VALID_PLAYER_COUNTS.includes(room.players.length)) {
+      console.log('不支持的玩家数量:', room.players.length);
       return null;
     }
     
     // 创建游戏引擎
     const engine = new GameEngine(room);
     this.gameEngines.set(roomId, engine);
-    
-    // 开始游戏
-    const gameState = await engine.start();
+
+    // 开始游戏（立即返回，夜晚阶段异步执行）
+    const gameState = engine.start();
     
     // 更新房间状态
     room.status = 'running';
@@ -258,8 +259,18 @@ export class RoomManager {
   ): boolean {
     const engine = this.gameEngines.get(roomId);
     if (!engine) return false;
-    
+
     return engine.handleAction(playerId, action, targetId, message);
+  }
+
+  /**
+   * 通知游戏引擎有玩家行动（用于唤醒夜间等待）
+   */
+  notifyEngineAction(roomId: string): void {
+    const engine = this.gameEngines.get(roomId);
+    if (engine) {
+      engine.notifyAction();
+    }
   }
   
   /**

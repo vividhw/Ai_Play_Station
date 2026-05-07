@@ -5,7 +5,7 @@
 
 import { Outlet, Link, useLocation } from 'react-router-dom'
 import { useGameStore } from '../stores/gameStore'
-import { Swords, Eye, Settings, Home, Wifi, WifiOff, AlertCircle } from 'lucide-react'
+import { Swords, Settings, Home, Wifi, WifiOff, AlertCircle } from 'lucide-react'
 
 export default function Layout() {
   const location = useLocation()

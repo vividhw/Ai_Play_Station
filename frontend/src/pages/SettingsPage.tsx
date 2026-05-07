@@ -3,19 +3,20 @@
  * 用户偏好设置和AI模型配置管理
  */
 
-import { useState } from 'react'
-import { 
-  Settings, 
-  User, 
-  Palette, 
-  Volume2, 
+import { useState, useEffect } from 'react'
+import {
+  Settings,
+  User,
+  Volume2,
   Save,
   Key,
   Bot,
   X,
-  ChevronDown
+  ChevronDown,
+  Loader2
 } from 'lucide-react'
 import { AI_PROVIDERS } from '../utils/constants'
+import * as modelApi from '../services/modelApi'
 
 export default function SettingsPage() {
   const [activeTab, setActiveTab] = useState<'general' | 'ai'>('general')
@@ -158,48 +159,74 @@ function GeneralSettings() {
 
 /**
  * AI模型设置
- * 使用localStorage持久化存储模型配置
+ * 通过后端API持久化存储模型配置，API Key以Base64编码存储在服务端
  */
 function AISettings() {
-  const [savedModels, setSavedModels] = useState<any[]>(() => {
-    try {
-      const stored = localStorage.getItem('ai_models')
-      return stored ? JSON.parse(stored) : []
-    } catch {
-      return []
-    }
-  })
+  const [savedModels, setSavedModels] = useState<modelApi.ModelConfig[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
   const [showAddModal, setShowAddModal] = useState(false)
-  const [editingModel, setEditingModel] = useState<any>(null)
-  
-  const persistModels = (models: any[]) => {
-    localStorage.setItem('ai_models', JSON.stringify(models))
-  }
-  
-  const handleAddModel = (model: any) => {
-    let newModels
-    if (editingModel) {
-      newModels = savedModels.map(m => m.id === editingModel.id ? { ...model, id: m.id } : m)
-      setEditingModel(null)
-    } else {
-      newModels = [...savedModels, { ...model, id: Date.now().toString() }]
+  const [editingModel, setEditingModel] = useState<modelApi.ModelConfig | null>(null)
+
+  /** 从后端加载模型配置 */
+  useEffect(() => {
+    loadModels()
+  }, [])
+
+  const loadModels = async () => {
+    try {
+      setLoading(true)
+      setError(null)
+      const models = await modelApi.fetchModels()
+      setSavedModels(models)
+    } catch (err: any) {
+      setError(err.message || '加载模型配置失败')
+    } finally {
+      setLoading(false)
     }
-    setSavedModels(newModels)
-    persistModels(newModels)
-    setShowAddModal(false)
   }
-  
-  const handleDeleteModel = (id: string) => {
-    const newModels = savedModels.filter(m => m.id !== id)
-    setSavedModels(newModels)
-    persistModels(newModels)
+
+  /** 添加或更新模型配置 */
+  const handleSaveModel = async (formData: any) => {
+    try {
+      if (editingModel) {
+        await modelApi.updateModel(editingModel.id, formData)
+      } else {
+        await modelApi.createModel(formData)
+      }
+      await loadModels()
+      setShowAddModal(false)
+      setEditingModel(null)
+    } catch (err: any) {
+      alert(err.message || '保存失败')
+    }
   }
-  
-  const handleEditModel = (model: any) => {
+
+  /** 删除模型配置 */
+  const handleDeleteModel = async (id: string) => {
+    try {
+      await modelApi.deleteModel(id)
+      await loadModels()
+    } catch (err: any) {
+      alert(err.message || '删除失败')
+    }
+  }
+
+  /** 编辑模型配置 */
+  const handleEditModel = (model: modelApi.ModelConfig) => {
     setEditingModel(model)
     setShowAddModal(true)
   }
-  
+
+  if (loading) {
+    return (
+      <div className="card flex items-center justify-center py-12">
+        <Loader2 className="w-8 h-8 text-werewolf-accent animate-spin" />
+        <span className="ml-3 text-gray-400">加载模型配置...</span>
+      </div>
+    )
+  }
+
   return (
     <div className="card space-y-6">
       <div className="flex items-center justify-between">
@@ -212,6 +239,12 @@ function AISettings() {
           <span>添加模型</span>
         </button>
       </div>
+
+      {error && (
+        <div className="bg-red-500/10 border border-red-500/30 rounded-lg p-3 text-red-400 text-sm">
+          {error}
+        </div>
+      )}
       
       {savedModels.length === 0 ? (
         <div className="text-center py-8">
@@ -253,9 +286,9 @@ function AISettings() {
       )}
       
       <div className="bg-werewolf-accent/5 border border-werewolf-accent/20 rounded-lg p-4">
-        <h4 className="font-medium text-werewolf-light mb-2">提示</h4>
+        <h4 className="font-medium text-werewolf-light mb-2">安全提示</h4>
         <ul className="text-sm text-gray-400 space-y-1">
-          <li>• API Key 仅存储在本地浏览器中</li>
+          <li>• API Key 以 Base64 编码存储在服务端 JSON 文件中</li>
           <li>• 创建房间时需要提供有效的 API Key</li>
           <li>• 支持 OpenAI 兼容格式的自定义 API</li>
         </ul>
@@ -265,7 +298,7 @@ function AISettings() {
         <AddModelModal
           model={editingModel}
           onClose={() => { setShowAddModal(false); setEditingModel(null); }}
-          onSave={handleAddModel}
+          onSave={handleSaveModel}
         />
       )}
     </div>
